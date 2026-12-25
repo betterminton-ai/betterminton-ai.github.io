@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Cache-Control" content="no-cache">
+<title>Betterminton 试用</title>
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<style>
+  :root { --ink:#111c33; --ink2:#1b2a4a; --mist:#aab8d6; --coral:#ff6b4a; --white:#fff; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--ink); color:var(--mist);
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif; }
+  main { min-height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    padding:32px 16px; text-align:center; }
+  img.logo { width:96px; height:96px; }
+  h1 { color:var(--white); font-size:26px; letter-spacing:.5px; margin:18px 0 6px; font-weight:700; }
+  h1 span { color:var(--coral); }
+  #status { font-size:16px; margin:14px 0 0; min-height:24px; line-height:1.6; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--coral);
+    margin:0 3px; animation:b 1.2s infinite ease-in-out; }
+  .dot:nth-child(2){animation-delay:.2s} .dot:nth-child(3){animation-delay:.4s}
+  @keyframes b { 0%,80%,100%{opacity:.25} 40%{opacity:1} }
+  a.btn, button.btn { display:inline-block; margin-top:18px; padding:11px 26px; border-radius:22px; border:0;
+    background:var(--coral); color:var(--white); font-size:16px; font-weight:600; text-decoration:none; cursor:pointer; }
+  button.btn.ghost { background:transparent; border:1px solid var(--mist); color:var(--mist); }
+  .hint { margin-top:34px; font-size:12px; opacity:.75; max-width:320px; line-height:1.6; }
+  .meta { margin-top:8px; font-size:11px; opacity:.5; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <img class="logo" src="/logo.svg" alt="Betterminton">
+  <h1>Better<span>minton</span></h1>
+  <p id="status"><span class="dot"></span><span class="dot"></span><span class="dot"></span><br>正在连接…</p>
+  <a id="go" class="btn" hidden>进入</a>
+  <button id="retry" class="btn ghost" hidden>重试</button>
+  <p class="hint">如果在微信里打不开，点右上角用浏览器打开</p>
+  <p class="meta" id="meta"></p>
+</main>
+<script>
+(function () {
+  var BASE = '/';
+  var statusEl = document.getElementById('status');
+  var goEl = document.getElementById('go');
+  var retryEl = document.getElementById('retry');
+  var metaEl = document.getElementById('meta');
+  var timer = null;
+
+  // 目标路径：#/match/xxx 、?to=/xxx 、或者 /match/xxx（经 404.html）
+  function targetPath() {
+    var p = '';
+    var h = location.hash || '';
+    if (h.indexOf('#/') === 0) p = h.slice(1);
+    if (!p) {
+      var m = /[?&]to=([^&]*)/.exec(location.search);
+      if (m) { try { p = decodeURIComponent(m[1].replace(/\+/g, ' ')); } catch (e) { p = ''; } }
+    }
+    if (!p && location.pathname.indexOf(BASE) === 0) {
+      var rest = location.pathname.slice(BASE.length);
+      if (rest && rest !== 'index.html' && rest !== '404.html') p = '/' + rest + location.search;
+    }
+    if (p && p.charAt(0) !== '/') p = '/' + p;
+    if (p.indexOf('//') === 0 || p.indexOf('/\\') === 0) p = '/';  // 防止跳到别的站点
+    return p || '/';
+  }
+
+  function fmt(ts) {
+    try { var d = new Date(ts); return isNaN(d) ? '' : d.toLocaleString('zh-CN', { hour12: false }); } catch (e) { return ''; }
+  }
+
+  function offline(msg, data) {
+    statusEl.textContent = msg || '服务暂时不在线，请稍后再试';
+    goEl.hidden = true;
+    retryEl.hidden = false;
+    metaEl.textContent = data && data.updated_at ? '状态更新于 ' + fmt(data.updated_at) : '';
+    clearTimeout(timer);
+    timer = setTimeout(load, 30000);  // 30 秒后自动再试
+  }
+
+  // 新地址正在生效：保持“正在连接”，10 秒后再取一次
+  function starting(data) {
+    statusEl.innerHTML = '<span class="dot"></span><span class="dot"></span><span class="dot"></span><br>正在连接…';
+    goEl.hidden = true;
+    retryEl.hidden = true;
+    metaEl.textContent = '服务刚重启，马上就好';
+    clearTimeout(timer);
+    timer = setTimeout(load, 10000);
+  }
+
+  function load() {
+    statusEl.innerHTML = '<span class="dot"></span><span class="dot"></span><span class="dot"></span><br>正在连接…';
+    retryEl.hidden = true;
+    var url = BASE + 'current.json?t=' + Date.now();
+    var done = false;
+    var to = setTimeout(function () { if (!done) { done = true; offline(); } }, 10000);
+    fetch(url, { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(function (data) {
+      if (done) return; done = true; clearTimeout(to);
+      if (data && !data.up && data.status === 'starting') return starting(data);
+      if (!data || !data.up || !data.url) return offline(null, data);
+      var origin = new URL(data.url);
+      var dest = new URL(targetPath(), origin.origin);
+      if (dest.origin !== origin.origin) dest = origin;
+      statusEl.textContent = '正在进入 Betterminton…';
+      goEl.href = dest.href;
+      goEl.hidden = false;
+      location.replace(dest.href);
+    }).catch(function () {
+      if (done) return; done = true; clearTimeout(to);
+      offline();
+    });
+  }
+
+  retryEl.addEventListener('click', load);
+  load();
+})();
+</script>
+</body>
+</html>
